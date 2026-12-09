@@ -466,6 +466,9 @@ def runStages():
         print(prefix + ': ', end = '', flush=True)
         stage['key'] = computeCacheKey(stage)
         commands = removeDir(stage['name']) + '\n' + stage['commands']
+        if stage['name'] == ('qt_' + qt) and len(onlyStages) == 0 and os.path.exists(os.path.join(libsDir, 'Qt-' + qt, 'lib', 'Qt6Core.lib')):
+            print('SKIPPING (manually built Qt)')
+            continue
         checkResult = 'Forced' if len(onlyStages) > 0 else checkCacheKey(stage)
         if checkResult == 'Good':
             print('SKIPPING')
@@ -550,8 +553,10 @@ win:
     msys64.exe
     del msys64.exe
 
-    bash -c "pacman-key --init; pacman-key --populate; pacman -Syu --noconfirm"
-    pacman -Syu --noconfirm ^
+    bash -c "sed -i 's#mirror.msys2.org#repo.msys2.org#g' /etc/pacman.d/mirrorlist.msys /etc/pacman.d/mirrorlist.mingw"
+
+    bash -c "pacman-key --init; pacman-key --populate; pacman -Syu --noconfirm --disable-download-timeout"
+    pacman -Syu --noconfirm --disable-download-timeout ^
         make ^
         mingw-w64-ucrt-x86_64-diffutils ^
         mingw-w64-ucrt-x86_64-gperf ^
@@ -1187,7 +1192,7 @@ stage('regex', """
 """)
 
 stage('ffmpeg', """
-    git clone -b n8.1.3 https://github.com/FFmpeg/FFmpeg.git ffmpeg
+    git clone -b n8.1.3 U:/hermes-build/Libraries/win64/.mirrors/ffmpeg.git ffmpeg
     cd ffmpeg
 depends:patches/ffmpeg/*.patch
 win:
@@ -1509,12 +1514,14 @@ release:
 """
 
 stage('breakpad', """
-    git clone https://chromium.googlesource.com/breakpad/breakpad
+    mkdir breakpad
+    curl -L --fail --retry 3 -o breakpad.tar.gz https://codeload.github.com/google/breakpad/tar.gz/dfcb7b6799
+    tar -xzf breakpad.tar.gz -C breakpad --strip-components=1
+    del breakpad.tar.gz
     cd breakpad
-    git checkout dfcb7b6799
 depends:patches/breakpad.diff
-    git apply ../patches/breakpad.diff
-    git clone -b release-1.11.0 https://github.com/google/googletest src/testing
+    git apply --ignore-whitespace ../patches/breakpad.diff
+    git clone --depth 1 -b release-1.11.0 https://github.com/google/googletest src/testing
 win:
     SET "PYTHONUTF8=1"
     SET "FolderPostfix="
@@ -1533,9 +1540,8 @@ depends:python/Scripts/activate.bat
     ninja -C out/Debug%FolderPostfix% common crash_generation_client exception_handler
 release:
     ninja -C out/Release%FolderPostfix% common crash_generation_client exception_handler
-    cd tools\\windows\\dump_syms
-    gyp dump_syms.gyp --format=msvs
-    msbuild -m dump_syms.vcxproj /property:Configuration=Release /property:Platform="x64" %ToolsetProp%
+    rem dump_syms skipped: needs ATL headers which are not installed in this VS2022 instance
+    rem the app build does not use dump_syms
 win:
     deactivate
 mac:
@@ -1651,7 +1657,7 @@ win:
 
     SET CONFIGURATIONS=-debug
 release:
-    SET CONFIGURATIONS=-debug-and-release
+    SET CONFIGURATIONS=-release
 win:
     """ + removeDir('"%LIBS_DIR%\\Qt-' + qt + '"') + """
     SET ANGLE_DIR=%LIBS_DIR%\\tg_angle
